@@ -23,15 +23,16 @@
   .chip { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
   .chip button { background:#fff; border:1.5px solid #e3e8eb; color:#111417; font-size:.84rem; padding:10px 14px; }
   .chip button.aktif { background:#06364c; border-color:#06364c; color:#fff; }
-  .layar { position:relative; overflow:hidden; border-radius:20px; background:#04222f; aspect-ratio:1/1; }
+  .layar { position:relative; overflow:hidden; border-radius:20px; background:#04222f; aspect-ratio:3/4; max-height:56vh; width:100%; }
   .layar video { width:100%; height:100%; object-fit:cover; }
-  .bingkai { position:absolute; inset:18%; border:3px solid #ffc53a; border-radius:18px; box-shadow:0 0 0 999px rgba(4,28,40,.35); }
+  .bingkai { position:absolute; inset:6%; border:3px solid #ffc53a; border-radius:18px; box-shadow:0 0 0 999px rgba(4,28,40,.35); }
   .bingkai::after { content:''; position:absolute; left:8px; right:8px; top:8px; height:2px; background:#ffc53a; animation:sapu 2s ease-in-out infinite alternate; }
   @keyframes sapu { to { top:calc(100% - 10px); } }
   .angka { display:flex; justify-content:space-between; margin:10px 2px; font-weight:700; color:#06364c; }
-  #hasil { border:2px solid; text-align:center; } #hasil b { display:block; font-size:1.3rem; line-height:1.3; } #hasil p { margin:3px 0; font-size:.86rem; }
-  #hasil.ok { background:#eaf8f0; border-color:#2e8b57; } #hasil.ulang { background:#fff4d6; border-color:#d29a1c; } #hasil.gagal { background:#fdeeec; border-color:#a32e22; }
-  #hasil button { margin-top:8px; background:#fff; color:#06364c; border:1px solid #c9d3d9; padding:8px 14px; font-size:.82rem; }
+    #daftar .item { display:flex; align-items:center; gap:10px; margin-bottom:8px; padding:10px 12px; border:1.5px solid; border-radius:14px; background:#fff; }
+  #daftar .item div { flex:1; min-width:0; } #daftar b { display:block; line-height:1.3; } #daftar small { display:block; color:#55626a; font-size:.78rem; }
+  #daftar .ok { background:#eaf8f0; border-color:#2e8b57; } #daftar .ulang { background:#fff4d6; border-color:#d29a1c; } #daftar .gagal { background:#fdeeec; border-color:#a32e22; } #daftar .antre { border-color:#c9d3d9; }
+  #daftar button { background:#fff; color:#06364c; border:1px solid #c9d3d9; padding:7px 12px; font-size:.78rem; }
   .baris { display:flex; gap:8px; } .baris input { flex:1; min-width:0; margin:0; }
   .petunjuk { color:#66727a; font-size:.8rem; } .salah { color:#a32e22; font-weight:700; }
 </style>
@@ -62,8 +63,9 @@
     <div class="layar"><video id="video" playsinline muted></video><div class="bingkai"></div></div>
     <button class="penuh" id="kamera" type="button" hidden>Nyalakan kamera</button>
     <div class="angka"><span id="petugas"></span><span id="jumlah"></span></div>
-    <div class="kartu" id="hasil" role="status" aria-live="assertive" hidden></div>
     <form class="kartu baris" id="manual"><input id="kode" placeholder="Atau ketik nomor urut" aria-label="Nomor urut atau kode"><button>Catat</button></form>
+    <p class="petunjuk" id="antrean" role="status" aria-live="polite">Arahkan kamera ke kartu satu per satu atau beberapa sekaligus.</p>
+    <div id="daftar"></div>
   </section>
   <p class="petunjuk salah" id="pesan" role="alert"></p>
 </main>
@@ -80,7 +82,8 @@ const baca = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { 
 const sah = (u) => /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(u);
 let alamat = sah(ALAMAT_APLIKASI) ? ALAMAT_APLIKASI : baca('psb_alamat');
 let token = baca('psb_token'), info = null, kegiatan = baca('psb_kegiatan') || 'datang';
-let aliran = null, sibuk = false, terakhir = { isi: '', waktu: 0 }, suara;
+let aliran = null, mengirim = false, suara;
+const antrean = [], sudahDibaca = new Set();   // kunci: kegiatan|isi QR
 
 function tampil(id) { ['sambung', 'masuk', 'pindai'].forEach((x) => { $(x).hidden = x !== id; }); $('keluar').hidden = id !== 'pindai'; $('pesan').textContent = ''; }
 
@@ -108,72 +111,110 @@ function gambarInfo() {
   $('kegiatan').replaceChildren(...info.kegiatan.map((k) => {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = k.nama;
     b.className = k.id === kegiatan ? 'aktif' : ''; b.setAttribute('aria-pressed', String(k.id === kegiatan));
-    b.onclick = () => { kegiatan = k.id; simpan('psb_kegiatan', kegiatan); terakhir = { isi: '', waktu: 0 }; $('hasil').hidden = true; gambarInfo(); };
+    b.onclick = () => { kegiatan = k.id; simpan('psb_kegiatan', kegiatan); gambarInfo(); };
     return b;
   }));
   $('petugas').textContent = info.nama;
   $('jumlah').textContent = 'Hadir ' + (info.jumlah[kegiatan] || 0) + ' / ' + info.total;
 }
 
-function tampilHasil(kelas, baris, tombol) {
-  const h = $('hasil'); h.className = 'kartu ' + kelas; h.hidden = false;
-  h.replaceChildren(...baris.map(([tag, teks]) => { const e = document.createElement(tag); e.textContent = teks; return e; }), ...(tombol ? [tombol] : []));
-}
 const rapi = (v) => String(v || '').toLowerCase().replace(/(^|[\s\-/(])([a-z])/g, (m, a, b) => a + b.toUpperCase());
 
-async function catat(isi) {
-  if (sibuk) return;
-  sibuk = true;
-  const id = kegiatan;
-  tampilHasil('ulang', [['p', 'Mohon tunggu...']]);
-  try {
-    const h = await minta({ aksi: 'catat', token, isi, kegiatan: id });
-    let batal = null;
-    if (!h.sudah) {
-      info.jumlah[id] = (info.jumlah[id] || 0) + 1;
-      batal = document.createElement('button'); batal.type = 'button'; batal.textContent = 'Batalkan';
-      batal.onclick = async () => {
-        if (!confirm('Batalkan absen ' + h.nama + '?')) return;
-        batal.disabled = true;
-        try { await minta({ aksi: 'batal', token, kode: h.kode, kegiatan: id }); info.jumlah[id]--; terakhir = { isi: h.kode, waktu: Date.now() }; $('hasil').hidden = true; gambarInfo(); }
-        catch (e) { batal.disabled = false; $('pesan').textContent = e.message; }
-      };
+const buat = (tag, teks) => { const e = document.createElement(tag); if (teks) e.textContent = teks; return e; };
+function isiBaris(b, kelas, judul, ket, tombol) {
+  b.el.className = 'item ' + kelas;
+  const d = buat('div'); d.append(buat('b', judul), buat('small', ket));
+  b.el.replaceChildren(d, ...(tombol ? [tombol] : []));
+}
+function hitungAntrean() {
+  $('antrean').textContent = antrean.length ? 'Sedang mengirim ' + antrean.length + ' data. Lanjutkan saja memindai.' : 'Semua data sudah terkirim.';
+}
+// kartu langsung masuk antrean, jadi kamera tidak perlu menunggu server
+function catat(isi) {
+  const id = kegiatan, kunci = id + '|' + isi.trim().toUpperCase();
+  if (sudahDibaca.has(kunci)) return false;
+  sudahDibaca.add(kunci);
+  const b = { isi: isi.trim(), id, kunci, el: buat('div'), nama: (info.kegiatan.find((k) => k.id === id) || {}).nama };
+  isiBaris(b, 'antre', b.isi.slice(0, 30), b.nama + ' · mengirim...');
+  $('daftar').prepend(b.el);
+  while ($('daftar').children.length > 60) $('daftar').lastChild.remove();
+  antrean.push(b); hitungAntrean(); kirim();
+  return true;
+}
+async function kirim() {
+  if (mengirim) return;
+  mengirim = true;
+  while (antrean.length && token) {
+    const b = antrean[0];
+    try {
+      const h = await minta({ aksi: 'catat', token, isi: b.isi, kegiatan: b.id });
+      const ket = [h.kode, rapi(h.asrama), h.kegiatan, h.sudah ? 'sudah tercatat' : 'hadir', rapi(h.status)].filter(Boolean).join(' · ');
+      let batal = null;
+      if (!h.sudah) {
+        info.jumlah[b.id] = (info.jumlah[b.id] || 0) + 1;
+        batal = buat('button', 'Batal'); batal.type = 'button';
+        batal.onclick = async () => {
+          if (!confirm('Batalkan absen ' + h.nama + '?')) return;
+          batal.disabled = true;
+          // kartu tetap diabaikan selama halaman terbuka, agar tidak langsung tercatat lagi oleh kamera
+          try { await minta({ aksi: 'batal', token, kode: h.kode, kegiatan: b.id }); info.jumlah[b.id]--; isiBaris(b, 'antre', h.nama, 'Dibatalkan'); gambarInfo(); }
+          catch (e) { batal.disabled = false; $('pesan').textContent = e.message; }
+        };
+      }
+      isiBaris(b, h.sudah ? 'ulang' : 'ok', h.nama, ket, batal);
+      bunyi(h.sudah ? 420 : 880); gambarInfo(); $('pesan').textContent = '';
+    } catch (e) {
+      if (/Sesi habis/i.test(e.message)) { mengirim = false; keluar(e.message); return; }
+      const ulang = buat('button', 'Ulangi'); ulang.type = 'button';
+      ulang.onclick = () => { b.el.remove(); sudahDibaca.delete(b.kunci); const semula = kegiatan; kegiatan = b.id; catat(b.isi); kegiatan = semula; };
+      isiBaris(b, 'gagal', 'Belum tercatat: ' + b.isi.slice(0, 30), e.message, ulang);
+      bunyi(220);
     }
-    tampilHasil(h.sudah ? 'ulang' : 'ok', [['p', h.sudah ? 'Sudah tercatat sebelumnya' : 'Tercatat hadir'], ['b', h.nama], ['p', rapi(h.asrama) + ' · ' + h.kode],
-      ['p', h.kegiatan + ' · ' + h.waktu], ...(h.status ? [['p', rapi(h.status)]] : [])], batal);
-    $('pesan').textContent = '';
-    bunyi(h.sudah ? 420 : 880); gambarInfo();
-  } catch (e) {
-    terakhir = { isi: '', waktu: 0 };
-    tampilHasil('gagal', [['b', 'Belum tercatat'], ['p', e.message]]); bunyi(220);
-    if (/Sesi habis/i.test(e.message)) keluar(e.message);
+    antrean.shift(); hitungAntrean();
   }
-  sibuk = false;
+  mengirim = false;
 }
 
+/* Membaca semua QR dalam satu bingkai: yang sudah ketemu ditutup putih, lalu dicari lagi */
+function cariSemua(c, x, y, l, t, temuan) {
+  const d = c.getImageData(x, y, l, t);
+  for (let n = 0; n < 8; n++) {
+    const h = jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' });
+    if (!h || !h.data) return;
+    temuan.add(h.data);
+    const q = h.location, xs = [q.topLeftCorner.x, q.topRightCorner.x, q.bottomLeftCorner.x, q.bottomRightCorner.x], ys = [q.topLeftCorner.y, q.topRightCorner.y, q.bottomLeftCorner.y, q.bottomRightCorner.y];
+    for (let j = Math.max(0, Math.floor(Math.min(...ys)) - 4); j < Math.min(d.height, Math.max(...ys) + 4); j++)
+      d.data.fill(255, (j * d.width + Math.max(0, Math.floor(Math.min(...xs)) - 4)) * 4, (j * d.width + Math.min(d.width, Math.ceil(Math.max(...xs)) + 4)) * 4);
+  }
+}
+let putaran = 0;
 const kanvas = document.createElement('canvas');
 function pantau() {
   if (!aliran) return;
   const v = $('video');
-  if (!sibuk && !document.hidden && v.readyState >= 2 && window.jsQR) {
-    const r = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
-    kanvas.width = v.videoWidth * r; kanvas.height = v.videoHeight * r;
+  if (!document.hidden && !$('pindai').hidden && v.readyState >= 2 && window.jsQR) {
+    const r = Math.min(1, 1100 / Math.max(v.videoWidth, v.videoHeight));
+    const L = kanvas.width = Math.round(v.videoWidth * r), T = kanvas.height = Math.round(v.videoHeight * r);
     const c = kanvas.getContext('2d', { willReadFrequently: true });
-    c.drawImage(v, 0, 0, kanvas.width, kanvas.height);
-    const d = c.getImageData(0, 0, kanvas.width, kanvas.height), h = jsQR(d.data, d.width, d.height);
-    // QR yang sama diabaikan selama masih di depan kamera
-    if (h && h.data) {
-      if (h.data !== terakhir.isi || Date.now() - terakhir.waktu > 4000) { terakhir = { isi: h.data, waktu: Date.now() }; catat(h.data); }
-      else terakhir.waktu = Date.now();
-    }
+    c.drawImage(v, 0, 0, L, T);
+    const temuan = new Set();
+    // bergantian: seluruh bingkai, lalu dipotong makin kecil (untuk banyak kartu sekaligus)
+    const [kolom, lajur] = [[1, 1], [2, 2], [3, 2], [2, 3]][putaran % 4];
+    const l = Math.round(L * (kolom === 1 ? 1 : 1.3 / kolom)), t = Math.round(T * (lajur === 1 ? 1 : 1.3 / lajur));
+    for (let a = 0; a < kolom; a++) for (let b = 0; b < lajur; b++)
+      cariSemua(c, Math.round(a * (L - l) / Math.max(1, kolom - 1)), Math.round(b * (T - t) / Math.max(1, lajur - 1)), l, t, temuan);
+    putaran++;
+    let baru = 0;
+    temuan.forEach((isi) => { if (catat(isi)) baru++; });
+    if (baru) bunyi(660);
   }
-  setTimeout(pantau, 180);
+  setTimeout(pantau, 120);
 }
 async function nyalakan() {
   matikan(); $('kamera').hidden = true;
   try {
     if (!window.jsQR) throw new Error('Pembaca QR gagal dimuat. Periksa internet lalu muat ulang halaman.');
-    aliran = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    aliran = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
     $('video').srcObject = aliran; await $('video').play(); pantau();
   } catch (e) {
     matikan(); $('kamera').hidden = false;
@@ -183,7 +224,7 @@ async function nyalakan() {
 function matikan() { if (aliran) aliran.getTracks().forEach((t) => t.stop()); aliran = null; }
 
 function mulai(data) { info = data; tampil('pindai'); gambarInfo(); nyalakan(); }
-function keluar(pesan) { matikan(); token = ''; simpan('psb_token', null); $('hasil').hidden = true; tampil('masuk'); $('pesan').textContent = pesan || ''; }
+function keluar(pesan) { matikan(); token = ''; simpan('psb_token', null); antrean.length = 0; sudahDibaca.clear(); $('daftar').replaceChildren(); tampil('masuk'); $('pesan').textContent = pesan || ''; }
 
 $('sambung').onsubmit = (ev) => { ev.preventDefault(); const u = $('alamat').value.trim();
   if (!sah(u)) { $('pesan').textContent = 'Alamat tidak sesuai. Salin alamat aplikasi PSB yang diakhiri /exec.'; return; }
@@ -194,7 +235,7 @@ $('masuk').onsubmit = async (ev) => { ev.preventDefault(); $('tombolMasuk').disa
   $('tombolMasuk').disabled = false; };
 $('manual').onsubmit = (ev) => { ev.preventDefault(); let v = $('kode').value.trim(); if (!v) return;
   if (/^\d{1,4}$/.test(v)) v = 'PSB2027-PPC-' + v.padStart(4, '0');
-  $('kode').value = ''; catat(v); };
+  $('kode').value = ''; sudahDibaca.delete(kegiatan + '|' + v.toUpperCase()); catat(v); };
 $('kamera').onclick = nyalakan;
 $('keluar').onclick = () => keluar();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('pindai').hidden && aliran && aliran.getTracks()[0].readyState === 'ended') nyalakan(); });
